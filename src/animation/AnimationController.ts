@@ -1,15 +1,20 @@
-import { AnimationStep, Algorithm } from "./types";
+import { AnimationStep, Algorithm, WmmaShape } from "./types";
 import { NaiveGemmAnimator } from "./NaiveGemmAnimator";
+import { MultiThreadGemmAnimator } from "./MultiThreadGemmAnimator";
 import { WmmaGemmAnimator } from "./WmmaGemmAnimator";
+
+type Animator = NaiveGemmAnimator | MultiThreadGemmAnimator | WmmaGemmAnimator;
 
 export class AnimationController {
   playing = false;
   speed = 2;
   algorithm: Algorithm = "naive";
   matrixSize = 32;
+  threadCount = 4;
+  wmmaShape: WmmaShape = { m: 16, n: 16, k: 16 };
   currentStepIndex = 0;
 
-  private animator: NaiveGemmAnimator | WmmaGemmAnimator;
+  private animator: Animator;
   private accumulator = 0;
   private onStepChange?: (step: AnimationStep, stepIndex: number, totalSteps: number) => void;
   private completedC: Set<string> = new Set();
@@ -20,17 +25,19 @@ export class AnimationController {
     this.animator = this.createAnimator();
   }
 
-  private createAnimator(): NaiveGemmAnimator | WmmaGemmAnimator {
+  private createAnimator(): Animator {
     const s = this.matrixSize;
     if (this.algorithm === "naive") {
       return new NaiveGemmAnimator(s, s, s);
+    } else if (this.algorithm === "multithread") {
+      return new MultiThreadGemmAnimator(s, s, s, this.threadCount);
     } else {
-      return new WmmaGemmAnimator(s, s, s);
+      return new WmmaGemmAnimator(s, s, s, this.wmmaShape.m, this.wmmaShape.n, this.wmmaShape.k);
     }
   }
 
   private getStepsPerSecond(): number {
-    const base = this.algorithm === "naive" ? 15 : 8;
+    const base = this.algorithm === "naive" ? 15 : this.algorithm === "multithread" ? 12 : 8;
     return base * Math.max(1, this.matrixSize / 32);
   }
 
@@ -116,11 +123,21 @@ export class AnimationController {
     this.regenerate();
   }
 
+  setThreadCount(t: number): void {
+    this.threadCount = t;
+    this.regenerate();
+  }
+
+  setWmmaShape(shape: WmmaShape): void {
+    this.wmmaShape = shape;
+    this.regenerate();
+  }
+
   update(dt: number): void {
     if (!this.playing) return;
 
     this.accumulator += dt;
-    const stepInterval = 1.0 / this.getStepsPerSecond();
+    const stepInterval = 1.0 / (this.getStepsPerSecond() * this.speed);
 
     while (this.accumulator >= stepInterval) {
       this.accumulator -= stepInterval;

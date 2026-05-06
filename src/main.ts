@@ -7,7 +7,7 @@ import { GemmCuboid } from "./scene/GemmCuboid";
 import { BeamManager } from "./effects/BeamManager";
 import { ComputationCube } from "./effects/ComputationCube";
 import { AnimationController } from "./animation/AnimationController";
-import { AnimationStep } from "./animation/types";
+import { AnimationStep, Algorithm, WmmaShape, WMMA_SHAPES } from "./animation/types";
 import { PALETTE, lerpColor } from "./utils/colors";
 import { startRecording, stopRecording } from "./utils/recording";
 
@@ -24,7 +24,9 @@ let clock: THREE.Clock;
 
 let currentSize = 32;
 let lastStepIndex = -1;
-let currentAlgorithm: "naive" | "wmma" = "naive";
+let currentAlgorithm: Algorithm = "naive";
+let currentThreadCount = 4;
+let currentWmmaShape: WmmaShape = { ...WMMA_SHAPES[0].shape };
 
 function init(): void {
   scene = new THREE.Scene();
@@ -62,7 +64,7 @@ function init(): void {
   cuboid = new GemmCuboid(currentSize, currentSize, currentSize);
   scene.add(cuboid.group);
 
-  beamManager = new BeamManager(16);
+  beamManager = new BeamManager(48);
   cuboid.group.add(beamManager.getObject());
 
   computationCube = new ComputationCube();
@@ -122,11 +124,11 @@ function applyStep(step: AnimationStep, stepIndex: number, totalSteps: number): 
 function updateVisualization(step: AnimationStep): void {
   beamManager.hideAll();
 
-  const isNaive = currentAlgorithm === "naive";
-
-  if (isNaive && step.activeK !== null) {
+  if (currentAlgorithm === "naive" && step.activeK !== null) {
     updateNaiveVisualization(step);
-  } else if (!isNaive && step.tileK !== null) {
+  } else if (currentAlgorithm === "multithread" && step.activeK !== null) {
+    updateMultiThreadVisualization(step);
+  } else if (currentAlgorithm === "wmma" && step.tileK !== null) {
     updateWmmaVisualization(step);
   } else {
     computationCube.hide();
@@ -168,6 +170,72 @@ function updateNaiveVisualization(step: AnimationStep): void {
   const beamC = beamManager.getBeam(2);
   beamC.setPath([convergence.clone(), posC.clone()]);
   beamC.line.visible = true;
+}
+
+function updateMultiThreadVisualization(step: AnimationStep): void {
+  if (step.highlightA.length === 0 || step.highlightB.length === 0 || step.highlightC.length === 0) {
+    computationCube.hide();
+    return;
+  }
+
+  const [i, k] = step.highlightA[0];
+
+  const bCols = step.highlightB.map(c => c[1]);
+  const cCols = step.highlightC.map(c => c[1]);
+
+  const posA = cuboid.getCellWorldPosition(cuboid.faceA, i, k);
+
+  const posB_first = cuboid.getCellWorldPosition(cuboid.faceB, k, bCols[0]);
+  const posB_last = cuboid.getCellWorldPosition(cuboid.faceB, k, bCols[bCols.length - 1]);
+  const posC_first = cuboid.getCellWorldPosition(cuboid.faceC, i, cCols[0]);
+  const posC_last = cuboid.getCellWorldPosition(cuboid.faceC, i, cCols[cCols.length - 1]);
+
+  const cs = cuboid.faceC.cellSize;
+  const numThreads = cCols.length;
+
+  const xMin = Math.min(posC_first.x, posC_last.x);
+  const xMax = Math.max(posC_first.x, posC_last.x);
+  const yCenter = posA.y;
+  const zCenter = posA.z;
+
+  const rodSize = new THREE.Vector3(
+    xMax - xMin + cs,
+    cs,
+    cs
+  );
+  const rodCenter = new THREE.Vector3(
+    (xMin + xMax) / 2,
+    yCenter,
+    zCenter
+  );
+
+  computationCube.show(rodCenter, rodSize);
+
+  const xMinFace = rodCenter.x - rodSize.x / 2;
+  const yMinFace = rodCenter.y - rodSize.y / 2;
+  const zMaxFace = rodCenter.z + rodSize.z / 2;
+
+  const beamA = beamManager.getBeam(0);
+  const aConvPoint = new THREE.Vector3(xMinFace, posA.y, posA.z);
+  beamA.setPath([posA.clone(), aConvPoint]);
+  beamA.line.visible = true;
+
+  let beamIdx = 1;
+  for (let t = 0; t < numThreads; t++) {
+    const posB_t = cuboid.getCellWorldPosition(cuboid.faceB, k, bCols[t]);
+    const bConvPoint = new THREE.Vector3(posB_t.x, yMinFace, posB_t.z);
+    const beamB = beamManager.getBeam(beamIdx++);
+    beamB.setPath([posB_t.clone(), bConvPoint]);
+    beamB.line.visible = true;
+  }
+
+  for (let t = 0; t < numThreads; t++) {
+    const posC_t = cuboid.getCellWorldPosition(cuboid.faceC, i, cCols[t]);
+    const cConvPoint = new THREE.Vector3(posC_t.x, posC_t.y, zMaxFace);
+    const beamC = beamManager.getBeam(beamIdx++);
+    beamC.setPath([cConvPoint, posC_t.clone()]);
+    beamC.line.visible = true;
+  }
 }
 
 function updateWmmaVisualization(animStep: AnimationStep): void {
@@ -287,6 +355,20 @@ function setupUI(): void {
   const btnRecord = document.getElementById("btn-record") as HTMLButtonElement;
   const recIndicator = document.getElementById("recording-indicator") as HTMLDivElement;
 
+  const threadRow = document.getElementById("thread-row") as HTMLDivElement;
+  const threadSlider = document.getElementById("thread-slider") as HTMLInputElement;
+  const threadVal = document.getElementById("thread-val") as HTMLSpanElement;
+
+  const wmmaRow = document.getElementById("wmma-row") as HTMLDivElement;
+  const wmmaShapeSelect = document.getElementById("wmma-shape") as HTMLSelectElement;
+
+  function updateConditionalUI(): void {
+    if (threadRow) threadRow.style.display = currentAlgorithm === "multithread" ? "flex" : "none";
+    if (wmmaRow) wmmaRow.style.display = currentAlgorithm === "wmma" ? "flex" : "none";
+  }
+
+  updateConditionalUI();
+
   btnPlay.addEventListener("click", () => {
     if (controller.isFinished()) {
       controller.reset();
@@ -313,9 +395,10 @@ function setupUI(): void {
   });
 
   algoSelect.addEventListener("change", () => {
-    currentAlgorithm = algoSelect.value as "naive" | "wmma";
-    controller.setAlgorithm(algoSelect.value as "naive" | "wmma");
+    currentAlgorithm = algoSelect.value as Algorithm;
+    controller.setAlgorithm(currentAlgorithm);
     lastStepIndex = -1;
+    updateConditionalUI();
   });
 
   speedSlider.addEventListener("input", () => {
@@ -340,6 +423,26 @@ function setupUI(): void {
     camera.position.set(dist * 0.45, dist * 0.4, -dist * 0.8);
     controls.target.set(0, 0, 0);
     controls.update();
+  });
+
+  threadSlider.addEventListener("input", () => {
+    const val = parseInt(threadSlider.value);
+    threadVal.textContent = `${val}`;
+  });
+
+  threadSlider.addEventListener("change", () => {
+    const val = parseInt(threadSlider.value);
+    currentThreadCount = val;
+    controller.setThreadCount(val);
+    lastStepIndex = -1;
+  });
+
+  wmmaShapeSelect.addEventListener("change", () => {
+    const selected = wmmaShapeSelect.value;
+    const parts = selected.split(",").map(Number);
+    currentWmmaShape = { m: parts[0], n: parts[1], k: parts[2] };
+    controller.setWmmaShape(currentWmmaShape);
+    lastStepIndex = -1;
   });
 
   let recording = false;

@@ -1,12 +1,12 @@
 import { AnimationStep } from "./types";
 
-const WMMA_TILE = 16;
-
 export class WmmaGemmAnimator {
   readonly m: number;
   readonly n: number;
   readonly k: number;
-  readonly tileSize: number;
+  readonly tileM: number;
+  readonly tileN: number;
+  readonly tileK: number;
   readonly tilesM: number;
   readonly tilesN: number;
   readonly tilesK: number;
@@ -17,14 +17,16 @@ export class WmmaGemmAnimator {
   private tk = -1;
   private completed = false;
 
-  constructor(m: number, n: number, k: number) {
+  constructor(m: number, n: number, k: number, tileM: number, tileN: number, tileK: number) {
     this.m = m;
     this.n = n;
     this.k = k;
-    this.tileSize = Math.min(WMMA_TILE, m, n, k);
-    this.tilesM = Math.ceil(m / this.tileSize);
-    this.tilesN = Math.ceil(n / this.tileSize);
-    this.tilesK = Math.ceil(k / this.tileSize);
+    this.tileM = Math.min(tileM, m);
+    this.tileN = Math.min(tileN, n);
+    this.tileK = Math.min(tileK, k);
+    this.tilesM = Math.ceil(m / this.tileM);
+    this.tilesN = Math.ceil(n / this.tileN);
+    this.tilesK = Math.ceil(k / this.tileK);
     this.totalSteps = this.tilesM * this.tilesN * (this.tilesK + 1);
   }
 
@@ -47,13 +49,12 @@ export class WmmaGemmAnimator {
 
     this.tk++;
     if (this.tk < this.tilesK) {
-      const ts = this.tileSize;
-      const rowStart = this.ti * ts;
-      const colStart = this.tj * ts;
-      const kStart = this.tk * ts;
-      const rowEnd = Math.min(rowStart + ts, this.m);
-      const colEnd = Math.min(colStart + ts, this.n);
-      const kEnd = Math.min(kStart + ts, this.k);
+      const rowStart = this.ti * this.tileM;
+      const colStart = this.tj * this.tileN;
+      const kStart = this.tk * this.tileK;
+      const rowEnd = Math.min(rowStart + this.tileM, this.m);
+      const colEnd = Math.min(colStart + this.tileN, this.n);
+      const kEnd = Math.min(kStart + this.tileK, this.k);
 
       const aCells: [number, number][] = [];
       const bCells: [number, number][] = [];
@@ -82,15 +83,14 @@ export class WmmaGemmAnimator {
         activeK: null,
         tileK: this.tk,
         completedC: [],
-        description: `WMMA: Tile C[${this.ti},${this.tj}] += A[${this.ti},${this.tk}] * B[${this.tk},${this.tj}]`,
+        description: `WMMA ${this.tileM}×${this.tileN}×${this.tileK}: Tile C[${this.ti},${this.tj}] += A[${this.ti},${this.tk}] * B[${this.tk},${this.tj}]`,
       };
     }
 
-    const ts = this.tileSize;
-    const rowStart = this.ti * ts;
-    const colStart = this.tj * ts;
-    const rowEnd = Math.min(rowStart + ts, this.m);
-    const colEnd = Math.min(colStart + ts, this.n);
+    const rowStart = this.ti * this.tileM;
+    const colStart = this.tj * this.tileN;
+    const rowEnd = Math.min(rowStart + this.tileM, this.m);
+    const colEnd = Math.min(colStart + this.tileN, this.n);
     const cCells: [number, number][] = [];
     for (let ii = rowStart; ii < rowEnd; ii++) {
       for (let jj = colStart; jj < colEnd; jj++) {

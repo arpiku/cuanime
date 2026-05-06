@@ -84,6 +84,38 @@
         color: #00ccff;
         min-width: 30px;
       }
+      .thread-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .thread-row label {
+        font-size: 12px;
+        color: #888;
+        min-width: 55px;
+      }
+      .thread-row input[type="range"] {
+        width: 100px;
+        accent-color: #00ff88;
+      }
+      .thread-val {
+        font-size: 12px;
+        color: #ffbe0b;
+        min-width: 30px;
+      }
+      .wmma-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .wmma-row label {
+        font-size: 12px;
+        color: #888;
+        min-width: 45px;
+      }
+      .wmma-row select {
+        min-width: 120px;
+      }
       #recording-indicator {
         position: fixed;
         top: 20px;
@@ -117,11 +149,11 @@
         font-size: 13px;
         color: #00ccff;
         z-index: 10;
-        max-width: 350px;
+        max-width: 400px;
         text-align: right;
       }
     </style>
-    <script type="module" crossorigin src="/assets/index-BiQ8eDl0.js"></script>
+    <script type="module" crossorigin src="/assets/index-DaUxyT8P.js"></script>
   </head>
   <body>
     <div id="info">cuanime — GEMM 3D Visualization</div>
@@ -134,6 +166,7 @@
         <button id="btn-reset">↺ Reset</button>
         <select id="algo-select">
           <option value="naive">Naive GEMM</option>
+          <option value="multithread">Multi-thread</option>
           <option value="wmma">WMMA/Tensor Core</option>
         </select>
       </div>
@@ -146,6 +179,23 @@
         <label>Size</label>
         <input type="range" id="size-slider" min="8" max="128" step="8" value="32" />
         <span id="size-val" class="size-val">32</span>
+      </div>
+      <div class="thread-row" id="thread-row" style="display:none">
+        <label>Threads</label>
+        <input type="range" id="thread-slider" min="1" max="20" step="1" value="4" />
+        <span id="thread-val" class="thread-val">4</span>
+      </div>
+      <div class="wmma-row" id="wmma-row" style="display:none">
+        <label>Shape</label>
+        <select id="wmma-shape">
+          <option value="16,16,16">16×16×16</option>
+          <option value="16,8,16">16×8×16</option>
+          <option value="8,32,16">8×32×16</option>
+          <option value="32,8,16">32×8×16</option>
+          <option value="16,16,8">16×16×8</option>
+          <option value="16,8,8">16×8×8</option>
+          <option value="8,32,8">8×32×8</option>
+        </select>
       </div>
       <div class="controls-row">
         <button id="btn-record">⏺ Record</button>
