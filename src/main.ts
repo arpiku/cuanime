@@ -5,6 +5,7 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { GemmCuboid } from "./scene/GemmCuboid";
 import { BeamManager } from "./effects/BeamManager";
+import { ComputationCube } from "./effects/ComputationCube";
 import { AnimationController } from "./animation/AnimationController";
 import { AnimationStep } from "./animation/types";
 import { PALETTE, lerpColor } from "./utils/colors";
@@ -16,12 +17,14 @@ let renderer: THREE.WebGLRenderer;
 let controls: OrbitControls;
 let cuboid: GemmCuboid;
 let beamManager: BeamManager;
+let computationCube: ComputationCube;
 let controller: AnimationController;
 let composer: EffectComposer;
 let clock: THREE.Clock;
 
 let currentSize = 32;
 let lastStepIndex = -1;
+let currentAlgorithm: "naive" | "wmma" = "naive";
 
 function init(): void {
   scene = new THREE.Scene();
@@ -34,7 +37,7 @@ function init(): void {
     2000
   );
   const dist = currentSize * 1.2;
-  camera.position.set(dist * 0.6, dist * 0.5, dist * 0.9);
+  camera.position.set(dist * 0.45, dist * 0.4, -dist * 0.8);
 
   renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -59,8 +62,11 @@ function init(): void {
   cuboid = new GemmCuboid(currentSize, currentSize, currentSize);
   scene.add(cuboid.group);
 
-  beamManager = new BeamManager(8);
+  beamManager = new BeamManager(16);
   cuboid.group.add(beamManager.getObject());
+
+  computationCube = new ComputationCube();
+  cuboid.group.add(computationCube.group);
 
   controller = new AnimationController((step, stepIndex, totalSteps) => {
     applyStep(step, stepIndex, totalSteps);
@@ -105,7 +111,7 @@ function applyStep(step: AnimationStep, stepIndex: number, totalSteps: number): 
     cuboid.faceC.setCellsColor(step.highlightC, PALETTE.highlightC, emissive);
   }
 
-  updateBeams(step);
+  updateVisualization(step);
 
   const stepInfo = document.getElementById("step-info");
   if (stepInfo) {
@@ -113,29 +119,160 @@ function applyStep(step: AnimationStep, stepIndex: number, totalSteps: number): 
   }
 }
 
-function updateBeams(step: AnimationStep): void {
+function updateVisualization(step: AnimationStep): void {
   beamManager.hideAll();
 
-  if (step.highlightA.length === 0 || step.highlightB.length === 0 || step.activeK === null) {
+  const isNaive = currentAlgorithm === "naive";
+
+  if (isNaive && step.activeK !== null) {
+    updateNaiveVisualization(step);
+  } else if (!isNaive && step.tileK !== null) {
+    updateWmmaVisualization(step);
+  } else {
+    computationCube.hide();
+  }
+}
+
+function updateNaiveVisualization(step: AnimationStep): void {
+  if (step.highlightA.length === 0 || step.highlightB.length === 0) {
+    computationCube.hide();
     return;
   }
 
-  const aCell = step.highlightA[0];
-  const bCell = step.highlightB[0];
-  const cCell = step.highlightC[0];
-  if (!aCell || !bCell || !cCell) return;
+  const [i, k] = step.highlightA[0];
+  const [, j] = step.highlightB[0];
+  const [ci, cj] = step.highlightC[0];
+  if (ci === undefined || cj === undefined) {
+    computationCube.hide();
+    return;
+  }
 
-  const posA = cuboid.getCellWorldPosition(cuboid.faceA, aCell[0], aCell[1]);
-  const posB = cuboid.getCellWorldPosition(cuboid.faceB, bCell[0], bCell[1]);
-  const posC = cuboid.getCellWorldPosition(cuboid.faceC, cCell[0], cCell[1]);
+  const posA = cuboid.getCellWorldPosition(cuboid.faceA, i, k);
+  const posB = cuboid.getCellWorldPosition(cuboid.faceB, k, j);
+  const posC = cuboid.getCellWorldPosition(cuboid.faceC, ci, cj);
 
-  const beamAB = beamManager.getBeam(0);
-  beamAB.setPath([posA.clone(), posC.clone()]);
-  beamAB.line.visible = true;
+  const convergence = new THREE.Vector3(posC.x, posC.y, posA.z);
 
-  const beamBB = beamManager.getBeam(1);
-  beamBB.setPath([posB.clone(), posC.clone()]);
-  beamBB.line.visible = true;
+  const cellSize = 1;
+  const cubeSize = new THREE.Vector3(cellSize, cellSize, cellSize);
+  computationCube.show(convergence, cubeSize);
+
+  const beamA = beamManager.getBeam(0);
+  beamA.setPath([posA.clone(), convergence.clone()]);
+  beamA.line.visible = true;
+
+  const beamB = beamManager.getBeam(1);
+  beamB.setPath([posB.clone(), convergence.clone()]);
+  beamB.line.visible = true;
+
+  const beamC = beamManager.getBeam(2);
+  beamC.setPath([convergence.clone(), posC.clone()]);
+  beamC.line.visible = true;
+}
+
+function updateWmmaVisualization(animStep: AnimationStep): void {
+  if (animStep.highlightA.length === 0 || animStep.highlightB.length === 0) {
+    computationCube.hide();
+    return;
+  }
+
+  const aRows = animStep.highlightA.map(c => c[0]);
+  const aCols = animStep.highlightA.map(c => c[1]);
+  const bRows = animStep.highlightB.map(c => c[0]);
+  const bCols = animStep.highlightB.map(c => c[1]);
+  const cRows = animStep.highlightC.map(c => c[0]);
+  const cCols = animStep.highlightC.map(c => c[1]);
+
+  const aRowMin = Math.min(...aRows);
+  const aRowMax = Math.max(...aRows);
+  const aColMin = Math.min(...aCols);
+  const aColMax = Math.max(...aCols);
+  const bRowMin = Math.min(...bRows);
+  const bRowMax = Math.max(...bRows);
+  const bColMin = Math.min(...bCols);
+  const bColMax = Math.max(...bCols);
+  const cRowMin = Math.min(...cRows);
+  const cRowMax = Math.max(...cRows);
+  const cColMin = Math.min(...cCols);
+  const cColMax = Math.max(...cCols);
+
+  const cCorners = [
+    cuboid.getCellWorldPosition(cuboid.faceC, cRowMin, cColMin),
+    cuboid.getCellWorldPosition(cuboid.faceC, cRowMin, cColMax),
+    cuboid.getCellWorldPosition(cuboid.faceC, cRowMax, cColMin),
+    cuboid.getCellWorldPosition(cuboid.faceC, cRowMax, cColMax),
+  ];
+
+  const aCorners = [
+    cuboid.getCellWorldPosition(cuboid.faceA, aRowMin, aColMin),
+    cuboid.getCellWorldPosition(cuboid.faceA, aRowMin, aColMax),
+    cuboid.getCellWorldPosition(cuboid.faceA, aRowMax, aColMin),
+    cuboid.getCellWorldPosition(cuboid.faceA, aRowMax, aColMax),
+  ];
+
+  const bCorners = [
+    cuboid.getCellWorldPosition(cuboid.faceB, bRowMin, bColMin),
+    cuboid.getCellWorldPosition(cuboid.faceB, bRowMin, bColMax),
+    cuboid.getCellWorldPosition(cuboid.faceB, bRowMax, bColMin),
+    cuboid.getCellWorldPosition(cuboid.faceB, bRowMax, bColMax),
+  ];
+
+  const xMin = Math.min(cCorners[0].x, cCorners[2].x);
+  const xMax = Math.max(cCorners[1].x, cCorners[3].x);
+  const yMin = Math.min(cCorners[2].y, cCorners[3].y);
+  const yMax = Math.max(cCorners[0].y, cCorners[1].y);
+  const zMin = Math.min(aCorners[1].z, aCorners[3].z);
+  const zMax = Math.max(aCorners[0].z, aCorners[2].z);
+
+  const cs = cuboid.faceC.cellSize;
+  const convergenceCenter = new THREE.Vector3(
+    (xMin + xMax) / 2,
+    (yMin + yMax) / 2,
+    (zMin + zMax) / 2
+  );
+  const cuboidSize = new THREE.Vector3(
+    xMax - xMin + cs,
+    yMax - yMin + cs,
+    zMax - zMin + cs
+  );
+
+  computationCube.show(convergenceCenter, cuboidSize);
+
+  const aConv = [
+    new THREE.Vector3(xMin, aCorners[0].y, aCorners[0].z),
+    new THREE.Vector3(xMin, aCorners[1].y, aCorners[1].z),
+    new THREE.Vector3(xMin, aCorners[2].y, aCorners[2].z),
+    new THREE.Vector3(xMin, aCorners[3].y, aCorners[3].z),
+  ];
+
+  const bConv = [
+    new THREE.Vector3(bCorners[0].x, yMin, bCorners[0].z),
+    new THREE.Vector3(bCorners[1].x, yMin, bCorners[1].z),
+    new THREE.Vector3(bCorners[2].x, yMin, bCorners[2].z),
+    new THREE.Vector3(bCorners[3].x, yMin, bCorners[3].z),
+  ];
+
+  const cConv = [
+    new THREE.Vector3(cCorners[0].x, cCorners[0].y, zMax),
+    new THREE.Vector3(cCorners[1].x, cCorners[1].y, zMax),
+    new THREE.Vector3(cCorners[2].x, cCorners[2].y, zMax),
+    new THREE.Vector3(cCorners[3].x, cCorners[3].y, zMax),
+  ];
+
+  let beamIdx = 0;
+  for (let i = 0; i < 4; i++) {
+    const beamA = beamManager.getBeam(beamIdx++);
+    beamA.setPath([aCorners[i].clone(), aConv[i].clone()]);
+    beamA.line.visible = true;
+
+    const beamB = beamManager.getBeam(beamIdx++);
+    beamB.setPath([bCorners[i].clone(), bConv[i].clone()]);
+    beamB.line.visible = true;
+
+    const beamC = beamManager.getBeam(beamIdx++);
+    beamC.setPath([cConv[i].clone(), cCorners[i].clone()]);
+    beamC.line.visible = true;
+  }
 }
 
 function setupUI(): void {
@@ -168,6 +305,7 @@ function setupUI(): void {
     controller.reset();
     cuboid.resetAll();
     beamManager.hideAll();
+    computationCube.hide();
     lastStepIndex = -1;
     const stepInfo = document.getElementById("step-info");
     if (stepInfo) stepInfo.textContent = "";
@@ -175,6 +313,7 @@ function setupUI(): void {
   });
 
   algoSelect.addEventListener("change", () => {
+    currentAlgorithm = algoSelect.value as "naive" | "wmma";
     controller.setAlgorithm(algoSelect.value as "naive" | "wmma");
     lastStepIndex = -1;
   });
@@ -198,7 +337,7 @@ function setupUI(): void {
     lastStepIndex = -1;
 
     const dist = val * 1.2;
-    camera.position.set(dist * 0.6, dist * 0.5, dist * 0.9);
+    camera.position.set(dist * 0.45, dist * 0.4, -dist * 0.8);
     controls.target.set(0, 0, 0);
     controls.update();
   });
@@ -235,6 +374,7 @@ function setupUI(): void {
       controller.reset();
       cuboid.resetAll();
       beamManager.hideAll();
+      computationCube.hide();
       lastStepIndex = -1;
       btnPlay.textContent = "▶ Play";
     }
@@ -259,6 +399,10 @@ function animate(): void {
     if (beam.line.visible) {
       beam.updateProgress(0.5 + 0.5 * Math.sin(performance.now() * 0.008));
     }
+  }
+
+  if (computationCube.isVisible()) {
+    computationCube.update();
   }
 
   composer.render();

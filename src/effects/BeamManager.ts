@@ -6,7 +6,7 @@ export class BeamManager {
   private poolSize: number;
   private group: THREE.Group;
 
-  constructor(poolSize = 8) {
+  constructor(poolSize = 16) {
     this.poolSize = poolSize;
     this.group = new THREE.Group();
     this.beams = [];

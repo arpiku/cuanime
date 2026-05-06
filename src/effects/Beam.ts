@@ -82,6 +82,8 @@ export class Beam {
   hide(): void {
     this.active = false;
     this.line.visible = false;
+    this.points = [];
+    this.progress = 0;
   }
 
   isActive(): boolean {
