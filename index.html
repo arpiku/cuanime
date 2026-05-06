@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>cuanime — GEMM 3D Visualization</title>
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      body {
+        background: #0a0a0f;
+        overflow: hidden;
+        font-family: "JetBrains Mono", "Fira Code", monospace;
+        color: #e0e0e0;
+      }
+      canvas {
+        display: block;
+      }
+      #overlay {
+        position: fixed;
+        bottom: 20px;
+        left: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        z-index: 10;
+      }
+      #overlay button,
+      #overlay select,
+      #overlay input {
+        background: #16213e;
+        border: 1px solid #00ff8855;
+        color: #e0e0e0;
+        padding: 8px 14px;
+        border-radius: 6px;
+        font-family: inherit;
+        font-size: 13px;
+        cursor: pointer;
+        transition: border-color 0.2s;
+      }
+      #overlay button:hover,
+      #overlay select:hover,
+      #overlay input:hover {
+        border-color: #00ff88;
+      }
+      .controls-row {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      .speed-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .speed-row label {
+        font-size: 12px;
+        color: #888;
+        min-width: 45px;
+      }
+      .speed-row input[type="range"] {
+        width: 140px;
+        accent-color: #00ff88;
+      }
+      .size-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .size-row label {
+        font-size: 12px;
+        color: #888;
+        min-width: 35px;
+      }
+      .size-row input[type="range"] {
+        width: 100px;
+        accent-color: #00ff88;
+      }
+      .size-val {
+        font-size: 12px;
+        color: #00ccff;
+        min-width: 30px;
+      }
+      #recording-indicator {
+        position: fixed;
+        top: 20px;
+        right: 20px;
+        background: #ff006e;
+        color: white;
+        padding: 6px 14px;
+        border-radius: 6px;
+        font-size: 12px;
+        font-weight: bold;
+        display: none;
+        z-index: 10;
+        animation: blink 1s infinite;
+      }
+      @keyframes blink {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.4; }
+      }
+      #info {
+        position: fixed;
+        top: 20px;
+        left: 20px;
+        font-size: 12px;
+        color: #666;
+        z-index: 10;
+      }
+      #step-info {
+        position: fixed;
+        top: 20px;
+        right: 20px;
+        font-size: 13px;
+        color: #00ccff;
+        z-index: 10;
+        max-width: 350px;
+        text-align: right;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="info">cuanime — GEMM 3D Visualization</div>
+    <div id="step-info"></div>
+    <div id="recording-indicator">● REC</div>
+    <div id="overlay">
+      <div class="controls-row">
+        <button id="btn-play">▶ Play</button>
+        <button id="btn-step">⏭ Step</button>
+        <button id="btn-reset">↺ Reset</button>
+        <select id="algo-select">
+          <option value="naive">Naive GEMM</option>
+          <option value="wmma">WMMA/Tensor Core</option>
+        </select>
+      </div>
+      <div class="speed-row">
+        <label>Speed</label>
+        <input type="range" id="speed-slider" min="0.5" max="10" step="0.5" value="2" />
+        <span id="speed-val" style="font-size:12px;color:#00ff88;min-width:30px">2x</span>
+      </div>
+      <div class="size-row">
+        <label>Size</label>
+        <input type="range" id="size-slider" min="8" max="128" step="8" value="32" />
+        <span id="size-val" class="size-val">32</span>
+      </div>
+      <div class="controls-row">
+        <button id="btn-record">⏺ Record</button>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
