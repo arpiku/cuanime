@@ -10,6 +10,7 @@ export class MatrixFace {
   plane: FacePlane;
   cellSize: number;
   gap: number;
+  defaultColor: number;
 
   private colorAttr: THREE.InstancedBufferAttribute;
   private opacityAttr: THREE.InstancedBufferAttribute;
@@ -24,27 +25,29 @@ export class MatrixFace {
     cols: number,
     plane: FacePlane,
     cellSize = 1,
-    gap = 0.05
+    gap = 0.05,
+    defaultColor?: number
   ) {
     this.rows = rows;
     this.cols = cols;
     this.plane = plane;
     this.cellSize = cellSize;
     this.gap = gap;
+    this.defaultColor = defaultColor ?? PALETTE.defaultCell;
     this.group = new THREE.Group();
 
     const geometry = new THREE.PlaneGeometry(cellSize, cellSize);
     const totalCells = rows * cols;
-    const defaultColor = hexToArray(PALETTE.defaultCell);
+    const dc = hexToArray(this.defaultColor);
 
     this.colors = new Float32Array(totalCells * 3);
     this.opacities = new Float32Array(totalCells);
     this.emissives = new Float32Array(totalCells);
 
     for (let i = 0; i < totalCells; i++) {
-      this.colors[i * 3] = defaultColor[0];
-      this.colors[i * 3 + 1] = defaultColor[1];
-      this.colors[i * 3 + 2] = defaultColor[2];
+      this.colors[i * 3] = dc[0];
+      this.colors[i * 3 + 1] = dc[1];
+      this.colors[i * 3 + 2] = dc[2];
       this.opacities[i] = 1.0;
       this.emissives[i] = 0.0;
     }
@@ -96,15 +99,28 @@ export class MatrixFace {
     return this.mesh.geometry as THREE.InstancedBufferGeometry;
   }
 
+  private faceQuaternion(): THREE.Quaternion {
+    switch (this.plane) {
+      case "xy":
+        return new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI, 0));
+      case "yz":
+        return new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI / 2, 0));
+      case "xz":
+        return new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
+    }
+  }
+
   private positionCells(): void {
     const stepSize = this.cellSize + this.gap;
     const matrix = new THREE.Matrix4();
+    const quat = this.faceQuaternion();
+    const scale = new THREE.Vector3(1, 1, 1);
 
     for (let r = 0; r < this.rows; r++) {
       for (let c = 0; c < this.cols; c++) {
         const idx = r * this.cols + c;
         const pos = this.cellPosition(r, c, stepSize);
-        matrix.setPosition(pos.x, pos.y, pos.z);
+        matrix.compose(pos, quat, scale);
         this.mesh.setMatrixAt(idx, matrix);
       }
     }
@@ -125,16 +141,28 @@ export class MatrixFace {
     }
   }
 
+  centerPosition(): THREE.Vector3 {
+    const s = this.cellSize + this.gap;
+    switch (this.plane) {
+      case "xy":
+        return new THREE.Vector3(((this.cols - 1) * s) / 2, ((this.rows - 1) * s) / 2, 0);
+      case "yz":
+        return new THREE.Vector3(0, ((this.rows - 1) * s) / 2, -((this.cols - 1) * s) / 2);
+      case "xz":
+        return new THREE.Vector3(((this.cols - 1) * s) / 2, 0, -((this.rows - 1) * s) / 2);
+    }
+  }
+
   getObject(): THREE.Object3D {
     return this.group;
   }
 
   resetAll(): void {
-    const defaultColor = hexToArray(PALETTE.defaultCell);
+    const dc = hexToArray(this.defaultColor);
     for (let i = 0; i < this.rows * this.cols; i++) {
-      this.colors[i * 3] = defaultColor[0];
-      this.colors[i * 3 + 1] = defaultColor[1];
-      this.colors[i * 3 + 2] = defaultColor[2];
+      this.colors[i * 3] = dc[0];
+      this.colors[i * 3 + 1] = dc[1];
+      this.colors[i * 3 + 2] = dc[2];
       this.opacities[i] = 1.0;
       this.emissives[i] = 0.0;
     }
@@ -176,7 +204,7 @@ export class MatrixFace {
     this.mesh.geometry.dispose();
     (this.mesh.material as THREE.ShaderMaterial).dispose();
 
-    const newFace = new MatrixFace(rows, cols, this.plane, this.cellSize, this.gap);
+    const newFace = new MatrixFace(rows, cols, this.plane, this.cellSize, this.gap, this.defaultColor);
     this.mesh = newFace.mesh;
     this.colors = newFace.colors;
     this.opacities = newFace.opacities;
